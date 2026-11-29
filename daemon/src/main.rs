@@ -232,17 +232,18 @@ async fn main() {
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 9099)));
 
-    let maybe_p2p = match p2p::start_p2p_listener(p2p_bind, p2p_ctx.clone(), shutdown_rx.clone()).await {
-        Ok((addr, handle)) => Some((addr, handle)),
-        Err(e) => {
-            tracing::warn!(
-                "Failed to bind P2P listener on {} (running in local-only degraded mode): {}",
-                p2p_bind,
-                e
-            );
-            None
-        }
-    };
+    let maybe_p2p =
+        match p2p::start_p2p_listener(p2p_bind, p2p_ctx.clone(), shutdown_rx.clone()).await {
+            Ok((addr, handle)) => Some((addr, handle)),
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to bind P2P listener on {} (running in local-only degraded mode): {}",
+                    p2p_bind,
+                    e
+                );
+                None
+            }
+        };
 
     if let Some((p2p_addr, _p2p_handle)) = maybe_p2p {
         let discovery_cfg = discovery::DiscoveryConfig::from_env();

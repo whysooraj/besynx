@@ -1219,9 +1219,10 @@ mod tests {
 
         // Test SyncRequest handling over NoiseStream
         let (duplex_client, duplex_server) = tokio::io::duplex(64 * 1024);
-        let server_task = tokio::spawn(async move {
-            NoiseStream::accept_responder(duplex_server).await.unwrap()
-        });
+        let server_task =
+            tokio::spawn(
+                async move { NoiseStream::accept_responder(duplex_server).await.unwrap() },
+            );
         let mut client_side = NoiseStream::connect_initiator(duplex_client).await.unwrap();
         let mut server_side = server_task.await.unwrap();
 
@@ -1230,7 +1231,9 @@ mod tests {
         let handler = tokio::spawn(async move {
             handle_peer_message(
                 &mut server_side,
-                PeerMessage::SyncRequest { last_timestamp: 1004 },
+                PeerMessage::SyncRequest {
+                    last_timestamp: 1004,
+                },
                 &peer_clone,
                 &server_ctx,
             )
@@ -1265,10 +1268,13 @@ mod tests {
         };
 
         let (duplex_client2, duplex_server2) = tokio::io::duplex(64 * 1024);
-        let server_task2 = tokio::spawn(async move {
-            NoiseStream::accept_responder(duplex_server2).await.unwrap()
-        });
-        let mut client_side2 = NoiseStream::connect_initiator(duplex_client2).await.unwrap();
+        let server_task2 =
+            tokio::spawn(
+                async move { NoiseStream::accept_responder(duplex_server2).await.unwrap() },
+            );
+        let mut client_side2 = NoiseStream::connect_initiator(duplex_client2)
+            .await
+            .unwrap();
         let mut server_side2 = server_task2.await.unwrap();
 
         let server_ctx2 = ctx_a.clone();
