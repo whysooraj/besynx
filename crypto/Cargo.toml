@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 ed25519-dalek = { version = "2", features = ["serde", "rand_core"] }
 rand = "0.8"
+snow = "0.10"

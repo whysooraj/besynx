@@ -1,3 +1,6 @@
+mod discovery;
+mod p2p;
+
 use axum::{
     extract::{
         ws::{WebSocket, WebSocketUpgrade},
@@ -8,13 +11,13 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use protocol::{get_config_dir, CookieEvent, HistoryItem, PeerMessage, TabItem};
+use protocol::{get_config_dir, CookieEvent, TabItem};
 use sqlx::sqlite::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
-use tokio::sync::mpsc;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, watch};
 
 #[derive(Clone)]
 struct AppState {
@@ -62,7 +65,11 @@ pub fn validate_extension_origin(origin: &str, allowed_ids: &[String]) -> bool {
 
 /// Authenticates request against daemon local token via Authorization header,
 /// X-Besynx-Token header, or ?token= query parameter.
-pub fn authenticate_request(headers: &HeaderMap, uri: &axum::http::Uri, expected_token: &str) -> bool {
+pub fn authenticate_request(
+    headers: &HeaderMap,
+    uri: &axum::http::Uri,
+    expected_token: &str,
+) -> bool {
     if expected_token.is_empty() {
         return false;
     }
@@ -191,6 +198,71 @@ async fn main() {
         }
     }
 
+    let device_id = std::env::var("BESYNX_DEVICE_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| identity.default_device_id());
+    tracing::info!(
+        "Device ID: {} (Ed25519 pubkey: {})",
+        device_id,
+        identity.public_key_hex()
+    );
+
+    let sync_interval = std::env::var("BESYNX_SYNC_INTERVAL_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&ms| ms >= 100)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_secs(15));
+
+    let p2p_ctx = p2p::P2pContext {
+        db: db.clone(),
+        identity: identity.clone(),
+        device_id,
+        extension_txs: extension_txs.clone(),
+        active_peers: Arc::new(Mutex::new(HashSet::new())),
+        sync_interval,
+    };
+
+    let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    let p2p_bind: SocketAddr = std::env::var("BESYNX_P2P_BIND")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 9099)));
+
+    let maybe_p2p = match p2p::start_p2p_listener(p2p_bind, p2p_ctx.clone(), shutdown_rx.clone()).await {
+        Ok((addr, handle)) => Some((addr, handle)),
+        Err(e) => {
+            tracing::warn!(
+                "Failed to bind P2P listener on {} (running in local-only degraded mode): {}",
+                p2p_bind,
+                e
+            );
+            None
+        }
+    };
+
+    if let Some((p2p_addr, _p2p_handle)) = maybe_p2p {
+        let discovery_cfg = discovery::DiscoveryConfig::from_env();
+        let discovered_peers = Arc::new(Mutex::new(HashMap::new()));
+        if let Err(e) = discovery::start_discovery_and_connector(
+            discovery_cfg,
+            p2p_addr.port(),
+            p2p_ctx,
+            discovered_peers,
+            shutdown_rx,
+        ) {
+            tracing::warn!(
+                "LAN peer discovery failed to initialize (continuing with local + inbound P2P): {}",
+                e
+            );
+        }
+    } else {
+        tracing::info!("P2P networking and LAN discovery disabled; operating in local-only mode");
+    }
+
     let state = Arc::new(AppState {
         db,
         identity,
@@ -200,10 +272,10 @@ async fn main() {
         allowed_extension_ids: Arc::new(allowed_extension_ids),
     });
 
+    // Local-only extension and pairing API (never exposed on the LAN P2P port)
     let app = Router::new()
         .route("/", get(|| async { "besynx daemon active" }))
         .route("/sync", get(ws_handler))
-        .route("/sync/peer", get(ws_peer_handler))
         .route("/pair/challenge", post(pair_challenge))
         .route("/pair/response", post(pair_response))
         .route(
@@ -214,9 +286,18 @@ async fn main() {
         .route("/tabs", get(get_tabs_handler).post(register_tabs_handler))
         .with_state(state);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], 9098));
-    tracing::info!("listening on {}", addr);
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let local_addr: SocketAddr = std::env::var("BESYNX_LOCAL_BIND")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 9098)));
+    if !local_addr.ip().is_loopback() {
+        tracing::warn!(
+            "BESYNX_LOCAL_BIND={} is non-loopback; local extension API should remain bound to 127.0.0.1",
+            local_addr
+        );
+    }
+    tracing::info!("Local extension API listening on {}", local_addr);
+    let listener = tokio::net::TcpListener::bind(local_addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
 
@@ -537,16 +618,12 @@ async fn get_tabs_handler(
     State(state): State<Arc<AppState>>,
     Query(filter): Query<TabsFilterQuery>,
 ) -> Result<axum::Json<TabsResponseData>, StatusCode> {
-    let tabs = fetch_all_tabs(
-        &state.db,
-        filter.device_id.as_deref(),
-        filter.q.as_deref(),
-    )
-    .await
-    .map_err(|e| {
-        tracing::error!("Failed to fetch tabs: {:?}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    let tabs = fetch_all_tabs(&state.db, filter.device_id.as_deref(), filter.q.as_deref())
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to fetch tabs: {:?}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
 
     Ok(axum::Json(TabsResponseData { tabs }))
 }
@@ -808,238 +885,6 @@ async fn handle_socket_inner(
     Ok(())
 }
 
-async fn ws_peer_handler(State(state): State<Arc<AppState>>, ws: WebSocketUpgrade) -> Response {
-    ws.on_upgrade(move |socket| handle_peer_socket(socket, state))
-}
-
-async fn handle_peer_socket(mut socket: WebSocket, state: Arc<AppState>) {
-    tracing::info!("peer connecting");
-    if let Err(e) = handle_peer_socket_inner(&mut socket, state).await {
-        tracing::error!("Error handling peer socket connection: {:?}", e);
-    }
-    tracing::info!("peer disconnected");
-}
-
-async fn handle_peer_socket_inner(
-    socket: &mut WebSocket,
-    state: Arc<AppState>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let msg = match socket.recv().await {
-        Some(Ok(msg)) => msg,
-        _ => return Ok(()),
-    };
-    let text = msg.to_text()?;
-    let init: PeerMessage = serde_json::from_str(text)?;
-    let (peer_device_id, peer_challenge) = match init {
-        PeerMessage::HandshakeInit {
-            device_id,
-            challenge_hex,
-        } => (device_id, challenge_hex),
-        _ => {
-            tracing::warn!("Unexpected first message, expected HandshakeInit");
-            return Ok(());
-        }
-    };
-
-    let row = sqlx::query("SELECT public_key FROM devices WHERE id = ?")
-        .bind(&peer_device_id)
-        .fetch_optional(&state.db)
-        .await?;
-    let peer_pubkey_bytes: Vec<u8> = match row {
-        Some(r) => {
-            use sqlx::Row;
-            r.get("public_key")
-        }
-        None => {
-            tracing::warn!("Peer device {} not paired", peer_device_id);
-            return Ok(());
-        }
-    };
-    if peer_pubkey_bytes.len() != 32 {
-        return Ok(());
-    }
-    let mut peer_pubkey = [0u8; 32];
-    peer_pubkey.copy_from_slice(&peer_pubkey_bytes);
-
-    use rand::RngCore;
-    let mut challenge_bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut challenge_bytes);
-    let local_challenge = hex::encode(challenge_bytes);
-
-    let peer_challenge_bound = format!("besynx-auth-v1:{}", peer_challenge);
-    let signature = state.identity.sign(peer_challenge_bound.as_bytes());
-    let signature_hex = hex::encode(signature.to_bytes());
-
-    let resp = PeerMessage::HandshakeResponse {
-        signature_hex,
-        challenge_hex: local_challenge.clone(),
-    };
-    socket
-        .send(axum::extract::ws::Message::Text(
-            serde_json::to_string(&resp)?.into(),
-        ))
-        .await?;
-
-    let msg = match socket.recv().await {
-        Some(Ok(msg)) => msg,
-        _ => return Ok(()),
-    };
-    let text = msg.to_text()?;
-    let ack: PeerMessage = serde_json::from_str(text)?;
-    let ack_signature_hex = match ack {
-        PeerMessage::HandshakeAck { signature_hex } => signature_hex,
-        _ => {
-            tracing::warn!("Unexpected message, expected HandshakeAck");
-            return Ok(());
-        }
-    };
-
-    let ack_sig_bytes = hex::decode(&ack_signature_hex)?;
-    if ack_sig_bytes.len() != 64 {
-        tracing::warn!("Invalid signature length from peer");
-        return Ok(());
-    }
-    let mut ack_sig = [0u8; 64];
-    ack_sig.copy_from_slice(&ack_sig_bytes);
-
-    let local_challenge_bound = format!("besynx-auth-v1:{}", local_challenge);
-    if !crypto::verify_signature(&peer_pubkey, local_challenge_bound.as_bytes(), &ack_sig) {
-        tracing::warn!("Peer handshake verification failed");
-        return Ok(());
-    }
-
-    tracing::info!("Peer {} authenticated successfully", peer_device_id);
-
-    let last_ts: i64 =
-        sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(timestamp) FROM history WHERE device = ?")
-            .bind(&peer_device_id)
-            .fetch_one(&state.db)
-            .await?
-            .unwrap_or(0);
-
-    let sync_req = PeerMessage::SyncRequest {
-        last_timestamp: last_ts,
-    };
-    socket
-        .send(axum::extract::ws::Message::Text(
-            serde_json::to_string(&sync_req)?.into(),
-        ))
-        .await?;
-
-    let tabs_sync_req = PeerMessage::TabsSyncRequest;
-    socket
-        .send(axum::extract::ws::Message::Text(
-            serde_json::to_string(&tabs_sync_req)?.into(),
-        ))
-        .await?;
-
-    while let Some(Ok(msg)) = socket.recv().await {
-        if let Ok(text) = msg.to_text() {
-            if let Ok(peer_msg) = serde_json::from_str::<PeerMessage>(text) {
-                match peer_msg {
-                    PeerMessage::SyncRequest { last_timestamp } => {
-                        let rows = sqlx::query("SELECT uuid, url, normalized_url, title, timestamp, browser, device, hash, visit_type FROM history WHERE timestamp > ?")
-                            .bind(last_timestamp)
-                            .fetch_all(&state.db)
-                            .await?;
-                        let visits: Vec<HistoryItem> = rows
-                            .into_iter()
-                            .map(|row| {
-                                use sqlx::Row;
-                                HistoryItem {
-                                    uuid: row.get("uuid"),
-                                    url: row.get("url"),
-                                    normalized_url: row.get("normalized_url"),
-                                    title: row.get("title"),
-                                    timestamp: row.get("timestamp"),
-                                    browser: row.get("browser"),
-                                    device: row.get("device"),
-                                    hash: row.get("hash"),
-                                    visit_type: row.get("visit_type"),
-                                }
-                            })
-                            .collect();
-                        let resp = PeerMessage::SyncData { visits };
-                        let _ = socket
-                            .send(axum::extract::ws::Message::Text(
-                                serde_json::to_string(&resp)?.into(),
-                            ))
-                            .await;
-                    }
-                    PeerMessage::SyncData { visits } => {
-                        let mut tx = state.db.begin().await?;
-                        for visit in visits {
-                            sqlx::query(
-                                "INSERT OR REPLACE INTO history (uuid, url, normalized_url, title, timestamp, browser, device, hash, visit_type)
-                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                            )
-                            .bind(&visit.uuid)
-                            .bind(&visit.url)
-                            .bind(&visit.normalized_url)
-                            .bind(&visit.title)
-                            .bind(visit.timestamp)
-                            .bind(&visit.browser)
-                            .bind(&visit.device)
-                            .bind(&visit.hash)
-                            .bind(&visit.visit_type)
-                            .execute(&mut *tx)
-                            .await?;
-
-                            sqlx::query(
-                                "INSERT OR REPLACE INTO event_log (uuid, operation, timestamp, vector_clock, device)
-                                 VALUES (?, ?, ?, ?, ?)"
-                            )
-                            .bind(&visit.uuid)
-                            .bind("VisitedAdded")
-                            .bind(visit.timestamp)
-                            .bind("{}")
-                            .bind(&visit.device)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        tx.commit().await?;
-                    }
-                    PeerMessage::TabsSyncRequest => {
-                        let tabs = fetch_all_tabs(&state.db, None, None).await.unwrap_or_default();
-                        let resp = PeerMessage::TabsSyncData { tabs };
-                        let _ = socket
-                            .send(axum::extract::ws::Message::Text(
-                                serde_json::to_string(&resp)?.into(),
-                            ))
-                            .await;
-                    }
-                    PeerMessage::TabsSyncData { tabs } => {
-                        let mut tx = state.db.begin().await?;
-                        for tab in tabs {
-                            sqlx::query(
-                                "INSERT OR REPLACE INTO tabs (device_id, tab_id, url, title, favicon, window_id, active, pinned, last_active_at)
-                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                            )
-                            .bind(&tab.device_id)
-                            .bind(tab.tab_id)
-                            .bind(&tab.url)
-                            .bind(&tab.title)
-                            .bind(&tab.favicon)
-                            .bind(tab.window_id)
-                            .bind(tab.active)
-                            .bind(tab.pinned)
-                            .bind(tab.last_active_at)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        tx.commit().await?;
-                    }
-                    _ => {
-                        tracing::warn!("Unexpected message in authenticated state");
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1135,14 +980,20 @@ mod tests {
 
         // Chrome extension origin with trailing slash
         let valid_chrome_slash = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
-        assert!(validate_extension_origin(valid_chrome_slash, &empty_allowed));
+        assert!(validate_extension_origin(
+            valid_chrome_slash,
+            &empty_allowed
+        ));
 
         // Invalid Chrome: wrong length
         assert!(!validate_extension_origin(
             "chrome-extension://abcdef",
             &empty_allowed
         ));
-        assert!(!validate_extension_origin("chrome-extension://", &empty_allowed));
+        assert!(!validate_extension_origin(
+            "chrome-extension://",
+            &empty_allowed
+        ));
 
         // Invalid Chrome: contains characters outside 'a'..='p'
         let invalid_chars = "chrome-extension://abcdefghijklmnopabcdefghijklmnoz";
@@ -1153,12 +1004,24 @@ mod tests {
         assert!(validate_extension_origin(valid_firefox, &empty_allowed));
 
         // Invalid Firefox: not a UUID
-        assert!(!validate_extension_origin("moz-extension://not-a-uuid", &empty_allowed));
-        assert!(!validate_extension_origin("moz-extension://", &empty_allowed));
+        assert!(!validate_extension_origin(
+            "moz-extension://not-a-uuid",
+            &empty_allowed
+        ));
+        assert!(!validate_extension_origin(
+            "moz-extension://",
+            &empty_allowed
+        ));
 
         // Non-extension origins blocked
-        assert!(!validate_extension_origin("http://malicious.site", &empty_allowed));
-        assert!(!validate_extension_origin("https://example.com", &empty_allowed));
+        assert!(!validate_extension_origin(
+            "http://malicious.site",
+            &empty_allowed
+        ));
+        assert!(!validate_extension_origin(
+            "https://example.com",
+            &empty_allowed
+        ));
 
         // Enforce configured allowed extension IDs
         let allowed = vec![
@@ -1246,9 +1109,7 @@ mod tests {
                 last_active_at: Some(900),
             },
         ];
-        store_tabs_snapshot(&db, "device-a", &tabs_a)
-            .await
-            .unwrap();
+        store_tabs_snapshot(&db, "device-a", &tabs_a).await.unwrap();
 
         // 2. Register tabs for Device B
         let tabs_b = vec![TabInput {
@@ -1262,9 +1123,7 @@ mod tests {
             pinned: Some(false),
             last_active_at: Some(1200),
         }];
-        store_tabs_snapshot(&db, "device-b", &tabs_b)
-            .await
-            .unwrap();
+        store_tabs_snapshot(&db, "device-b", &tabs_b).await.unwrap();
 
         // 3. Query all tabs (synchronized across devices)
         let all_tabs = fetch_all_tabs(&db, None, None).await.unwrap();
@@ -1338,7 +1197,10 @@ mod tests {
 
         // 3. /pair/challenge with valid token -> 200 with challenge
         let mut good_headers = HeaderMap::new();
-        good_headers.insert("authorization", "Bearer daemon-secret-test-token".parse().unwrap());
+        good_headers.insert(
+            "authorization",
+            "Bearer daemon-secret-test-token".parse().unwrap(),
+        );
         let uri = "/pair/challenge".parse().unwrap();
         let res = pair_challenge(State(state.clone()), good_headers, uri).await;
         assert!(res.is_ok());
@@ -1408,13 +1270,9 @@ mod tests {
         let mut good_headers = HeaderMap::new();
         good_headers.insert("x-besynx-token", "tabs-secret-token".parse().unwrap());
         let uri = "/v1/tabs/register".parse().unwrap();
-        let res = register_tabs_handler(
-            State(state.clone()),
-            good_headers,
-            uri,
-            axum::Json(payload),
-        )
-        .await;
+        let res =
+            register_tabs_handler(State(state.clone()), good_headers, uri, axum::Json(payload))
+                .await;
         assert!(res.is_ok());
 
         // 3. Query tabs -> 200 with registered tab

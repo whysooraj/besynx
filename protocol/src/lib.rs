@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Serialize, Clone, Debug)]
+pub const DISCOVERY_VERSION: u8 = 1;
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveryBeacon {
+    pub version: u8,
+    pub device_id: String,
+    pub p2p_port: u16,
+    pub public_key_hex: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct CookieEvent {
     pub id: String,
     pub event: String,
@@ -15,18 +25,14 @@ pub struct CookieEvent {
     pub timestamp: i64,
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "type")]
 pub enum PeerMessage {
-    HandshakeInit {
+    /// Sent inside the encrypted Noise transport channel to bind the session's
+    /// handshake hash to each peer's persistent Ed25519 identity.
+    PeerAuth {
         device_id: String,
-        challenge_hex: String,
-    },
-    HandshakeResponse {
-        signature_hex: String,
-        challenge_hex: String,
-    },
-    HandshakeAck {
+        public_key_hex: String,
         signature_hex: String,
     },
     SyncRequest {
@@ -35,13 +41,25 @@ pub enum PeerMessage {
     SyncData {
         visits: Vec<HistoryItem>,
     },
+    CookiesSyncRequest {
+        last_timestamp: i64,
+    },
+    CookiesSyncData {
+        cookies: Vec<CookieEvent>,
+    },
     TabsSyncRequest,
     TabsSyncData {
         tabs: Vec<TabItem>,
     },
+    SyncAck {
+        kind: String,
+        count: usize,
+    },
+    Ping,
+    Pong,
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct HistoryItem {
     pub uuid: String,
     pub url: String,
@@ -54,7 +72,7 @@ pub struct HistoryItem {
     pub visit_type: String,
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct TabItem {
     pub device_id: String,
     pub tab_id: i64,
@@ -72,6 +90,11 @@ pub struct TabItem {
 }
 
 pub fn get_config_dir() -> std::path::PathBuf {
+    if let Some(custom) = std::env::var_os("BESYNX_CONFIG_DIR")
+        && !custom.is_empty()
+    {
+        return std::path::PathBuf::from(custom);
+    }
     #[cfg(target_os = "windows")]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {

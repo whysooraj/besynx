@@ -8,21 +8,23 @@
 
 ## Current Scope & Architecture Status
 
-* **Working Today (Single Device Cross-Browser)**: 
-  * Real-time bidirectional cookie sync between **Chrome and Firefox** on the same machine via the local daemon (`127.0.0.1:9098`).
+* **Single Device Cross-Browser Sync**:
+  * Real-time bidirectional cookie sync between **Chrome and Firefox** on the same machine via the local loopback daemon (`127.0.0.1:9098`).
   * Cross-browser tab registration and query bridge (`/v1/tabs/register` & `/tabs` in SQLite).
   * Centralized local history event aggregation into `besynx.db`.
   * Origin validation for Chrome (32-char ID) and Firefox (UUID) extensions + Bearer token authentication.
-* **Under Development (Multi-Device P2P)**:
-  * Automatic LAN peer discovery via mDNS / UDP broadcast ([Issue #1](https://github.com/whysooraj/besynx/issues/1)).
-  * Noise Protocol / TLS transport session encryption ([Issue #5](https://github.com/whysooraj/besynx/issues/5)).
+* **Multi-Device LAN Peer-to-Peer Sync**:
+  * Automatic LAN peer discovery via UDP broadcast (`255.255.255.255:9097`) and IPv4 multicast (`239.255.73.89:9097`) with an outbound connection manager featuring exponential backoff and duplicate-session deduplication.
+  * Dedicated Noise Protocol (`Noise_XX_25519_ChaChaPoly_BLAKE2s`) encrypted P2P TCP transport (`0.0.0.0:9099`) with mutual Ed25519 identity authentication bound to the Noise handshake hash.
+  * Bidirectional encrypted synchronization of history, cookies, and open tabs between paired devices, while keeping the local extension/control API strictly isolated on `127.0.0.1:9098`.
 
 ## Key Features
 * **Zero Cloud Dependency**: Runs entirely locally on your network. Your history never leaves your devices.
-* **Mutual Authentication**: Paired devices establish secure trust using **Ed25519** cryptographic identity keys and signatures.
+* **Encrypted P2P Transport**: Peer-to-peer traffic runs over `Noise_XX_25519_ChaChaPoly_BLAKE2s` with ephemeral forward-secret keys and mutual **Ed25519** device identity binding.
+* **Automatic LAN Discovery**: Daemons announce their public identity and P2P port over local UDP beacons (never leaking auth tokens or private keys) and automatically connect to paired peers.
 * **History Event Queue**: The Manifest-V3 browser extension implements a queue-first storage model that guarantees no history events are lost even when the daemon is offline.
 * **Cookie Sync**: Keeps your session active across multiple browsers (Firefox, Chrome, Brave, Zen) by synchronizing cookies bidirectionally with protection against feedback loops and domain mismatches.
-* **Secured Local Connections**: Strictly validates WebSockets Origin headers and enforces random authorization tokens to prevent Cross-Site WebSocket Hijacking (CSWSH).
+* **Secured Local Connections**: Strictly validates WebSockets Origin headers and enforces random authorization tokens on the loopback extension listener (`127.0.0.1:9098`) to prevent Cross-Site WebSocket Hijacking (CSWSH).
 
 ---
 
@@ -59,7 +61,7 @@ graph TD
     extB -- "Queues visits offline" --> dbLocalB
     
     %% P2P daemon sync
-    daemon -- "Mutual Ed25519 Auth Sync" --> peerDaemon
+    daemon -- "Noise_XX + Ed25519 Encrypted P2P (TCP 9099)" --> peerDaemon
 ```
 
 ---
@@ -75,7 +77,8 @@ The daemon will:
 1. Initialize the local database `besynx.db`.
 2. Generate/load the local private key identity `besynx.key` (with locked `0o600` file permissions on Unix).
 3. Generate a secure authentication token inside `besynx.token`.
-4. Start listening on `127.0.0.1:9098`.
+4. Start the local-only extension API on `127.0.0.1:9098` (override with `BESYNX_LOCAL_BIND`).
+5. Start the Noise-encrypted P2P listener on `0.0.0.0:9099` (override with `BESYNX_P2P_BIND`) and LAN UDP discovery on port `9097` (override with `BESYNX_DISCOVERY_PORT`, disable with `BESYNX_DISCOVERY_ENABLED=false`).
 
 ### 2. Load the Extension
 1. Open the target browser's extension management page:
