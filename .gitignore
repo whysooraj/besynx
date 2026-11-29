@@ -4,3 +4,4 @@ besynx.db
 besynx.key
 besynx.token
 *.log
+.wrangler/

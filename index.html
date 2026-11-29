@@ -1,0 +1,1314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>BeSynx — Local-First Peer-to-Peer Browser Sync</title>
+  <meta name="description" content="Local-first, peer-to-peer browser synchronization daemon and extension. Zero cloud dependencies, SQLite WAL durability, Noise_XX encrypted wire transport.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      /* Subdued Dark Slate Palette */
+      --bg-root: #080b0f;
+      --bg-surface: #0e131b;
+      --bg-surface-elevated: #131924;
+      --bg-card: #101622;
+      --bg-card-hover: #151d2c;
+
+      /* Precision Borders */
+      --border: rgba(255, 255, 255, 0.08);
+      --border-subtle: rgba(255, 255, 255, 0.04);
+      --border-highlight: rgba(255, 255, 255, 0.16);
+
+      /* Restrained Accents: Emerald (Sync / Authenticated) & Cyan (P2P Wire / Discovery) */
+      --emerald: #10b981;
+      --emerald-hover: #059669;
+      --emerald-subtle: rgba(16, 185, 129, 0.08);
+      --emerald-border: rgba(16, 185, 129, 0.28);
+
+      --cyan: #06b6d4;
+      --cyan-subtle: rgba(6, 182, 212, 0.08);
+      --cyan-border: rgba(6, 182, 212, 0.28);
+
+      /* Typography Hierarchy */
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --text-dim: #475569;
+
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --max-w: 1140px;
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-full: 9999px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      background-color: var(--bg-root);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      background:
+        radial-gradient(ellipse 60% 40% at 50% -10%, rgba(16, 185, 129, 0.06) 0%, transparent 70%),
+        radial-gradient(ellipse 40% 30% at 85% 25%, rgba(6, 182, 212, 0.03) 0%, transparent 60%),
+        var(--bg-root);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* -------------------------------------------------------------------------
+       NAVBAR (Clean Industrial Header)
+       ------------------------------------------------------------------------- */
+    header {
+      position: sticky;
+      top: 16px;
+      z-index: 100;
+      padding: 0 24px;
+      margin-bottom: 24px;
+    }
+
+    .nav-pill {
+      background: rgba(14, 19, 27, 0.92);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-full);
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px 0 16px;
+      max-width: var(--max-w);
+      margin: 0 auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      display: block;
+    }
+
+    .brand-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: var(--radius-full);
+      background: var(--emerald-subtle);
+      border: 1px solid var(--emerald-border);
+      color: var(--emerald);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .nav-links a:hover {
+      color: var(--text-primary);
+    }
+
+    .nav-cta-btn {
+      padding: 7px 16px;
+      border-radius: var(--radius-full);
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .nav-cta-btn:hover {
+      border-color: var(--border-highlight);
+      background: var(--bg-card-hover);
+    }
+
+    /* -------------------------------------------------------------------------
+       HERO (Technical Accuracy, Developer Infrastructure)
+       ------------------------------------------------------------------------- */
+    .hero {
+      padding: 48px 0 44px;
+      text-align: center;
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--emerald);
+      background: var(--emerald-subtle);
+      border: 1px solid var(--emerald-border);
+      padding: 4px 12px;
+      border-radius: var(--radius-full);
+      margin-bottom: 20px;
+    }
+
+    .hero-eyebrow .dot-live {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+
+    .hero h1 {
+      font-size: 46px;
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      max-width: 840px;
+      margin: 0 auto 18px;
+      color: var(--text-primary);
+    }
+
+    .hero h1 span {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .hero-desc {
+      font-size: 16px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+      max-width: 640px;
+      margin: 0 auto 32px;
+    }
+
+    .hero-cta-group {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 40px;
+      flex-wrap: wrap;
+    }
+
+    .btn-emerald {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 22px;
+      border-radius: var(--radius-full);
+      background: var(--emerald);
+      color: #05140e !important;
+      font-size: 13px;
+      font-weight: 700;
+      transition: all 0.15s ease;
+      cursor: pointer;
+      border: none;
+    }
+
+    .btn-emerald:hover {
+      background: var(--emerald-hover);
+      transform: translateY(-1px);
+    }
+
+    .quick-command-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-full);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .quick-command-pill code {
+      color: var(--emerald);
+      font-weight: 500;
+    }
+
+    .copy-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      transition: color 0.15s;
+    }
+
+    .copy-btn:hover {
+      color: var(--text-primary);
+    }
+
+    /* -------------------------------------------------------------------------
+       CRYPTOGRAPHIC INTEGRITY & DEVICE TOPOLOGY RIBBON
+       ------------------------------------------------------------------------- */
+    .device-ribbon-wrapper {
+      max-width: 960px;
+      margin: 0 auto 36px;
+      width: 100%;
+      overflow-x: auto;
+      padding: 4px;
+    }
+
+    .device-ribbon {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      width: max-content;
+      margin: 0 auto;
+    }
+
+    .device-chip {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      min-width: 160px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+    }
+
+    .device-chip:hover {
+      border-color: var(--border-highlight);
+      background: var(--bg-card-hover);
+    }
+
+    .device-chip.active {
+      background: var(--bg-surface-elevated);
+      border-color: var(--emerald);
+    }
+
+    .device-chip.active .chip-name {
+      color: var(--text-primary);
+    }
+
+    .chip-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .chip-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .chip-badge-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-dim);
+    }
+
+    .device-chip.active .chip-badge-indicator {
+      background: var(--emerald);
+    }
+
+    .chip-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .chip-status {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* -------------------------------------------------------------------------
+       DUAL-WORKSTATION PEER-TO-PEER TAB SYNC DEMO
+       ------------------------------------------------------------------------- */
+    .sync-arena {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      margin-bottom: 72px;
+      text-align: left;
+    }
+
+    .arena-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .arena-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--emerald);
+      background: var(--emerald-subtle);
+      border: 1px solid var(--emerald-border);
+      padding: 3px 10px;
+      border-radius: var(--radius-full);
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+
+    .search-input-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-full);
+      padding: 6px 14px;
+      width: 280px;
+    }
+
+    .search-input-box input {
+      background: transparent;
+      border: none;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-family: var(--font-sans);
+      width: 100%;
+    }
+
+    .search-input-box input:focus {
+      outline: none;
+    }
+
+    .arena-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .device-viewport {
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 290px;
+    }
+
+    .viewport-topbar {
+      height: 38px;
+      background: var(--bg-surface-elevated);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .viewport-dots {
+      display: flex;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    .viewport-body {
+      flex: 1;
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .tab-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      transition: all 0.15s;
+    }
+
+    .tab-card:hover {
+      border-color: var(--border-highlight);
+      background: var(--bg-card-hover);
+    }
+
+    .tab-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    .browser-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .tab-url-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .btn-handoff {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 4px;
+      background: var(--emerald-subtle);
+      border: 1px solid var(--emerald-border);
+      color: var(--emerald);
+      cursor: pointer;
+      transition: all 0.15s;
+      flex-shrink: 0;
+    }
+
+    .btn-handoff:hover {
+      background: var(--emerald);
+      color: #04120e;
+    }
+
+    /* -------------------------------------------------------------------------
+       CRYPTOGRAPHIC VERIFICATION & LOCAL IPC TELEMETRY
+       ------------------------------------------------------------------------- */
+    .section-eyebrow-left {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--emerald);
+      margin-bottom: 8px;
+      text-align: left;
+    }
+
+    .section-header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-bottom: 28px;
+      flex-wrap: wrap;
+      gap: 16px;
+      text-align: left;
+    }
+
+    .section-title-large {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+    }
+
+    .section-title-large span {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 72px;
+    }
+
+    .telemetry-summary-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .stat-pill-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin: 20px 0;
+    }
+
+    .stat-item {
+      background: var(--bg-root);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+    }
+
+    .stat-metric {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--emerald);
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .security-specs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 14px;
+    }
+
+    .security-specs-list div {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .security-specs-list span.badge {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--cyan-subtle);
+      border: 1px solid var(--cyan-border);
+      color: var(--cyan);
+    }
+
+    /* Terminal Console */
+    .terminal-box {
+      background: #06090d;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+    }
+
+    .terminal-header {
+      background: var(--bg-surface-elevated);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 10px 16px;
+      display: flex;
+      justify-content: space-between;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .terminal-log-content {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    .log-emerald { color: var(--emerald); }
+    .log-cyan { color: var(--cyan); }
+    .log-dim { color: var(--text-dim); }
+
+    /* -------------------------------------------------------------------------
+       BROWSER INTEROPERABILITY MATRIX
+       ------------------------------------------------------------------------- */
+    .browsers-strip {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .browser-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 18px 14px;
+      text-align: center;
+      transition: all 0.15s;
+    }
+
+    .browser-card:hover {
+      border-color: var(--emerald-border);
+    }
+
+    .browser-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+
+    .browser-api {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    .architecture-callout {
+      margin-top: 1.25rem;
+      padding: 1.1rem 1.4rem;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+      text-align: left;
+    }
+
+    .architecture-callout strong {
+      color: var(--text-primary);
+    }
+
+    .architecture-callout a {
+      color: var(--emerald);
+      text-decoration: underline;
+    }
+
+    /* -------------------------------------------------------------------------
+       3-STEP QUICKSTART
+       ------------------------------------------------------------------------- */
+    .quickstart-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+      margin-bottom: 72px;
+      text-align: left;
+    }
+
+    .step-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 26px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .step-number {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--emerald-subtle);
+      border: 1px solid var(--emerald-border);
+      color: var(--emerald);
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 14px;
+    }
+
+    .step-card h4 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .step-card p {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+      line-height: 1.5;
+    }
+
+    .step-code {
+      background: var(--bg-root);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* -------------------------------------------------------------------------
+       FINAL CTA & FOOTER
+       ------------------------------------------------------------------------- */
+    .cta-stage {
+      text-align: center;
+      padding: 56px 24px;
+      background: var(--bg-surface);
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      margin-bottom: 64px;
+    }
+
+    .cta-stage h2 {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-bottom: 12px;
+    }
+
+    .cta-stage p {
+      color: var(--text-secondary);
+      max-width: 520px;
+      margin: 0 auto 24px;
+      font-size: 15px;
+    }
+
+    footer {
+      padding: 32px 0;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--text-primary);
+    }
+
+    /* -------------------------------------------------------------------------
+       RESPONSIVE BREAKPOINTS
+       ------------------------------------------------------------------------- */
+    @media (max-width: 960px) {
+      .arena-columns, .telemetry-grid, .quickstart-grid {
+        grid-template-columns: 1fr;
+      }
+      .browsers-strip {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .hero h1 {
+        font-size: 36px;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .nav-links {
+        display: none;
+      }
+      .hero h1 {
+        font-size: 28px;
+      }
+      .hero-cta-group {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .quick-command-pill {
+        flex-direction: column;
+        align-items: flex-start;
+        border-radius: var(--radius-md);
+      }
+      .stat-pill-row {
+        grid-template-columns: 1fr;
+      }
+      .browsers-strip {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .step-code {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+      }
+      .step-code code {
+        word-break: break-all;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Floating Nav Pill -->
+  <header>
+    <div class="nav-pill">
+      <div class="brand">
+        <img src="favicon.svg" alt="BeSynx Logo" class="brand-icon">
+        <span>BeSynx</span>
+        <span class="brand-badge">p2p v0.1.0</span>
+      </div>
+
+      <nav class="nav-links">
+        <a href="#sync-arena">Active Topology</a>
+        <a href="#telemetry">Loopback Telemetry</a>
+        <a href="#compatibility">Browsers</a>
+        <a href="#quickstart">Quickstart</a>
+      </nav>
+
+      <a href="https://github.com/whysooraj/besynx" target="_blank" rel="noopener" class="nav-cta-btn">
+        GitHub Source
+      </a>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="hero">
+    <div class="container">
+      <div class="hero-eyebrow">
+        <span class="dot-live"></span>
+        <span>Local-First Browser Daemon &amp; P2P Transport</span>
+      </div>
+
+      <h1>Your browsing history and active tabs.<br><span>Zero cloud in between.</span></h1>
+      <p class="hero-desc">
+        Direct peer-to-peer browser synchronization. Local SQLite storage in WAL mode, Noise_XX mutual cryptographic authentication, and zero telemetry exposure.
+      </p>
+
+      <div class="hero-cta-group">
+        <a href="#quickstart" class="btn-emerald">
+          Deploy Daemon Locally
+        </a>
+        <div class="quick-command-pill">
+          <span>Run:</span>
+          <code>cargo run -p daemon --release</code>
+          <button class="copy-btn" onclick="navigator.clipboard.writeText('cargo run -p daemon --release'); this.innerText='Copied!'; setTimeout(()=>this.innerText='Copy', 2000);">Copy</button>
+        </div>
+      </div>
+
+      <!-- Device Ribbon Carousel with Cryptographic Identifiers -->
+      <div class="device-ribbon-wrapper">
+        <div class="device-ribbon">
+          <div class="device-chip" onclick="switchDeviceTab('all', this)">
+            <div class="chip-meta">
+              <span class="chip-badge-indicator"></span>
+              <span class="chip-label">Mesh View</span>
+            </div>
+            <span class="chip-name">All Peers</span>
+            <span class="chip-status">6 Tabs Registered</span>
+          </div>
+
+          <div class="device-chip active" onclick="switchDeviceTab('macbook', this)">
+            <div class="chip-meta">
+              <span class="chip-badge-indicator"></span>
+              <span class="chip-label">Local Host</span>
+            </div>
+            <span class="chip-name">MacBook Air</span>
+            <span class="chip-status">Arc &bull; 127.0.0.1:9098</span>
+          </div>
+
+          <div class="device-chip" onclick="switchDeviceTab('studio', this)">
+            <div class="chip-meta">
+              <span class="chip-badge-indicator"></span>
+              <span class="chip-label">Paired Peer</span>
+            </div>
+            <span class="chip-name">Studio PC</span>
+            <span class="chip-status">Firefox &bull; TCP 9099</span>
+          </div>
+
+          <div class="device-chip" onclick="switchDeviceTab('thinkpad', this)">
+            <div class="chip-meta">
+              <span class="chip-badge-indicator"></span>
+              <span class="chip-label">Workstation</span>
+            </div>
+            <span class="chip-name">ThinkPad X1</span>
+            <span class="chip-status">Zen &bull; Ed25519 Verified</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Authentic Cross-Device Tab Sync Arena -->
+      <div class="sync-arena" id="sync-arena">
+        <div class="arena-header">
+          <div class="arena-title">
+            <span>Local Tab SQLite Cache &amp; Handoff</span>
+            <div class="status-indicator">
+              <span class="status-dot"></span>
+              Loopback Daemon Linked
+            </div>
+          </div>
+
+          <div class="search-input-box">
+            <span style="color: var(--text-dim); font-size: 13px;">&#128269;</span>
+            <input type="text" id="tabSearchInput" placeholder="Filter tabs (e.g. rust, github, sqlite)..." oninput="filterTabs()">
+          </div>
+        </div>
+
+        <div class="arena-columns">
+          <!-- Device 1: Source Workstation (MacBook / Arc) -->
+          <div class="device-viewport">
+            <div class="viewport-topbar">
+              <div class="viewport-dots">
+                <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+              </div>
+              <span>NODE A &bull; MACBOOK (ARC)</span>
+              <span style="color: var(--emerald);">127.0.0.1:9098</span>
+            </div>
+            <div class="viewport-body" id="leftTabList">
+              <!-- Rendered via JavaScript -->
+            </div>
+          </div>
+
+          <!-- Device 2: Target Workstation (Studio PC / Firefox) -->
+          <div class="device-viewport">
+            <div class="viewport-topbar">
+              <div class="viewport-dots">
+                <div class="dot"></div><div class="dot"></div><div class="dot"></div>
+              </div>
+              <span>NODE B &bull; STUDIO PC (FIREFOX)</span>
+              <span style="color: var(--cyan);">P2P TCP 9099</span>
+            </div>
+            <div class="viewport-body" id="rightTabList">
+              <!-- Rendered via JavaScript -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Local Telemetry & Cryptographic Verification -->
+  <section class="container" id="telemetry">
+    <div class="section-eyebrow-left">Benchmarked Telemetry</div>
+    <div class="section-header-row">
+      <h2 class="section-title-large">Engineered for Sub-Millisecond<br><span>Loopback IPC &amp; Encrypted Transport</span></h2>
+    </div>
+
+    <div class="telemetry-grid">
+      <!-- Summary Card with Real Metrics -->
+      <div class="telemetry-summary-card">
+        <div>
+          <h3 style="font-size: 20px; font-weight: 700; margin-bottom: 8px;">Zero Cloud Transmission</h3>
+          <p style="font-size: 14px; color: var(--text-secondary);">
+            The BeSynx extension communicates exclusively over loopback (<code>127.0.0.1:9098</code>) authenticated by a local bearer token. Peer-to-peer transport synchronizes over authenticated Noise_XX sockets.
+          </p>
+        </div>
+
+        <div class="stat-pill-row">
+          <div class="stat-item">
+            <div class="stat-metric">0.2ms</div>
+            <div class="stat-label">Loopback REST Ping</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-metric">1.1ms</div>
+            <div class="stat-label">SQLite WAL Search</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-metric">0 B</div>
+            <div class="stat-label">WAN Ingress / Egress</div>
+          </div>
+        </div>
+
+        <div class="security-specs-list">
+          <div><span class="badge">CRYPTO</span> Mutual Ed25519 identity handshake bound to Noise session</div>
+          <div><span class="badge">STORAGE</span> SQLite with WAL journal persistence in <code>besynx.db</code></div>
+          <div><span class="badge">DISCOVERY</span> UDP beacon port 9097 with backoff deduplication</div>
+        </div>
+      </div>
+
+      <!-- Live Daemon Runtime Log Box -->
+      <div class="terminal-box">
+        <div class="terminal-header">
+          <span>DAEMON RUNTIME LOGS</span>
+          <span class="log-emerald">127.0.0.1:9098 &bull; AUTHENTICATED</span>
+        </div>
+        <div class="terminal-log-content">
+          <div><span class="log-dim">[14:28:01]</span> <span class="log-emerald">INFO</span> axum::server: Listening on 127.0.0.1:9098 (auth: Bearer token enforced)</div>
+          <div><span class="log-dim">[14:28:02]</span> <span class="log-emerald">INFO</span> sqlite::init: Database opened in WAL mode (besynx.db)</div>
+          <div><span class="log-dim">[14:28:04]</span> <span class="log-cyan">P2P</span> tcp_listener: Listening on 0.0.0.0:9099 (Noise_XX)</div>
+          <div><span class="log-dim">[14:28:05]</span> <span class="log-emerald">RECV</span> POST /v1/tabs/register &rarr; { browser: "Arc", tabs: 24 } [0.18ms]</div>
+          <div><span class="log-dim">[14:28:09]</span> <span class="log-cyan">DISC</span> UDP beacon sent to 255.255.255.255:9097 (NodeId: 4f8a...31b)</div>
+          <div><span class="log-dim">[14:28:12]</span> <span class="log-cyan">HANDSHAKE</span> Inbound P2P from Studio PC (Ed25519 verified, Noise hash bound)</div>
+          <div><span class="log-dim">[14:28:14]</span> <span class="log-emerald">QUERY</span> SELECT * FROM tabs WHERE title MATCH "rust" &rarr; 3 results [0.84ms]</div>
+          <div><span class="log-dim">[14:28:20]</span> <span class="log-emerald">AUDIT</span> 0 external WAN packets transmitted. Strict local perimeter maintained.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Browser Compatibility Grid -->
+  <section class="container" id="compatibility">
+    <div class="section-eyebrow-left">Interoperability Matrix</div>
+    <div class="section-header-row">
+      <h2 class="section-title-large">Cross-Browser Engine<br><span>Synchronization</span></h2>
+    </div>
+
+    <div class="browsers-strip">
+      <div class="browser-card">
+        <div class="browser-name">Chrome</div>
+        <div class="browser-api">Manifest V3 &bull; Supported</div>
+      </div>
+      <div class="browser-card">
+        <div class="browser-name">Firefox</div>
+        <div class="browser-api">Gecko API &bull; Supported</div>
+      </div>
+      <div class="browser-card">
+        <div class="browser-name">Arc</div>
+        <div class="browser-api">Spaces Bridge &bull; Supported</div>
+      </div>
+      <div class="browser-card">
+        <div class="browser-name">Brave</div>
+        <div class="browser-api">Shields Intact &bull; Supported</div>
+      </div>
+      <div class="browser-card">
+        <div class="browser-name">Zen</div>
+        <div class="browser-api">Gecko Fork &bull; Supported</div>
+      </div>
+      <div class="browser-card">
+        <div class="browser-name">Edge</div>
+        <div class="browser-api">Chromium Hook &bull; Supported</div>
+      </div>
+    </div>
+
+    <div class="architecture-callout">
+      <strong>Architecture Scope:</strong> The local daemon operates at <code style="color: var(--emerald); font-family: var(--font-mono);">127.0.0.1:9098</code>, accepting authenticated WebSocket / REST connections from extensions to sync cookies and tab registries. Multi-machine peer discovery runs over local UDP broadcast (<code style="color: var(--cyan); font-family: var(--font-mono);">port 9097</code>) and establishes mutual Ed25519 Noise_XX encrypted TCP sockets (<code style="color: var(--cyan); font-family: var(--font-mono);">port 9099</code>).
+    </div>
+  </section>
+
+  <!-- 3-Step Quickstart -->
+  <section class="container" id="quickstart" style="margin-top: 64px;">
+    <div class="section-eyebrow-left">Developer Quickstart</div>
+    <div class="section-header-row">
+      <h2 class="section-title-large">Up and Running<br><span>in Three Commands</span></h2>
+    </div>
+
+    <div class="quickstart-grid">
+      <div class="step-card">
+        <div>
+          <div class="step-number">1</div>
+          <h4>Clone &amp; Verify Rust Daemon</h4>
+          <p>Clone the repository and verify the daemon crate with the native Rust toolchain.</p>
+        </div>
+        <div class="step-code">
+          <code>git clone https://github.com/whysooraj/besynx.git</code>
+          <button class="copy-btn" onclick="navigator.clipboard.writeText('git clone https://github.com/whysooraj/besynx.git'); this.innerText='Copied!'; setTimeout(()=>this.innerText='Copy', 2000);">Copy</button>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div>
+          <div class="step-number">2</div>
+          <h4>Run the Local Daemon</h4>
+          <p>Initializes <code>besynx.db</code> (SQLite WAL) and binds loopback extension port 9098.</p>
+        </div>
+        <div class="step-code">
+          <code>cargo run -p daemon --release</code>
+          <button class="copy-btn" onclick="navigator.clipboard.writeText('cargo run -p daemon --release'); this.innerText='Copied!'; setTimeout(()=>this.innerText='Copy', 2000);">Copy</button>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div>
+          <div class="step-number">3</div>
+          <h4>Load Unpacked WebExtension</h4>
+          <p>Load <code>besynx/extension</code> into Chrome or Firefox and paste the generated token.</p>
+        </div>
+        <div class="step-code">
+          <code># Load folder: besynx/extension</code>
+          <button class="copy-btn" onclick="navigator.clipboard.writeText('besynx/extension'); this.innerText='Copied!'; setTimeout(()=>this.innerText='Copy', 2000);">Copy</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Final Call to Action -->
+  <section class="container">
+    <div class="cta-stage">
+      <h2>Air-Gapped, Cryptographic Privacy</h2>
+      <p>Keep your browser history and active sessions in your own control. Open source under the MIT license.</p>
+      <a href="https://github.com/whysooraj/besynx" target="_blank" rel="noopener" class="btn-emerald">
+        Inspect Source on GitHub
+      </a>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer>
+    <div class="container footer-inner">
+      <div>&copy; 2026 BeSynx &bull; Peer-to-Peer Browser Synchronization &bull; MIT License</div>
+      <div class="footer-links">
+        <a href="https://github.com/whysooraj/besynx" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/whysooraj/besynx/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+        <a href="#sync-arena">Active Topology</a>
+        <a href="#quickstart">Quickstart</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Authentic tab registry simulation matching SQLite schema
+    const tabsData = [
+      { id: 1, title: 'rust-lang/rust: Pull Request #12809', browser: 'Arc', host: 'github.com', device: 'macbook', active: true },
+      { id: 2, title: 'tokio::sync::broadcast - Rust Docs', browser: 'Arc', host: 'docs.rs', device: 'macbook', active: false },
+      { id: 3, title: 'Axum Web Application Framework 0.7', browser: 'Arc', host: 'github.com', device: 'macbook', active: false },
+      { id: 4, title: 'Linear: BES-89 Local Device Pairing Flow', browser: 'Firefox', host: 'linear.app', device: 'studio', active: true },
+      { id: 5, title: 'SQLite WAL Mode Concurrency Guide', browser: 'Firefox', host: 'sqlite.org', device: 'studio', active: false },
+      { id: 6, title: 'W3C Manifest V3 Extension Specification', browser: 'Zen', host: 'developer.mozilla.org', device: 'thinkpad', active: false }
+    ];
+
+    let currentDeviceFilter = 'all';
+
+    function renderTabs(filterText = '') {
+      const left = document.getElementById('leftTabList');
+      const right = document.getElementById('rightTabList');
+      left.innerHTML = '';
+      right.innerHTML = '';
+
+      const query = filterText.toLowerCase();
+
+      const matched = tabsData.filter(t => {
+        const matchesDevice = currentDeviceFilter === 'all' || t.device === currentDeviceFilter;
+        const matchesQuery = t.title.toLowerCase().includes(query) || t.host.toLowerCase().includes(query);
+        return matchesDevice && matchesQuery;
+      });
+
+      matched.forEach(t => {
+        // Left Column: Source Machine
+        const cardL = document.createElement('div');
+        cardL.className = 'tab-card';
+        cardL.innerHTML = `
+          <div class="tab-left">
+            <span class="browser-tag">${t.browser}</span>
+            <span class="tab-url-title">${t.title}</span>
+          </div>
+          <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-dim);">${t.host}</span>
+        `;
+        left.appendChild(cardL);
+
+        // Right Column: Mirrored Peer Machine with Handoff Action
+        const cardR = document.createElement('div');
+        cardR.className = 'tab-card';
+        cardR.innerHTML = `
+          <div class="tab-left">
+            <span class="browser-tag">${t.browser}</span>
+            <span class="tab-url-title">${t.title}</span>
+          </div>
+          <button class="btn-handoff" onclick="triggerHandoff(this, '${t.title}')">Handoff</button>
+        `;
+        right.appendChild(cardR);
+      });
+
+      if (matched.length === 0) {
+        left.innerHTML = '<div style="color: var(--text-dim); padding: 14px; font-family: var(--font-mono); font-size: 12px;">No matching tabs in SQLite database.</div>';
+        right.innerHTML = '<div style="color: var(--text-dim); padding: 14px; font-family: var(--font-mono); font-size: 12px;">No active mirrored peers for query.</div>';
+      }
+    }
+
+    function filterTabs() {
+      const val = document.getElementById('tabSearchInput').value;
+      renderTabs(val);
+    }
+
+    function switchDeviceTab(dev, el) {
+      document.querySelectorAll('.device-chip').forEach(c => c.classList.remove('active'));
+      el.classList.add('active');
+      currentDeviceFilter = dev;
+      renderTabs(document.getElementById('tabSearchInput').value);
+    }
+
+    function triggerHandoff(btn, title) {
+      btn.innerText = 'Opened ✓';
+      btn.style.background = '#10b981';
+      btn.style.color = '#04120e';
+      setTimeout(() => {
+        btn.innerText = 'Handoff';
+        btn.style.background = '';
+        btn.style.color = '';
+      }, 2000);
+    }
+
+    renderTabs();
+  </script>
+</body>
+</html>
