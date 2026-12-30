@@ -188,10 +188,7 @@ async fn main() {
         }
         t
     };
-    tracing::info!(
-        "Extension auth token loaded from {}",
-        token_path.display()
-    );
+    tracing::info!("Extension auth token loaded from {}", token_path.display());
 
     let allowed_extensions_path = config_dir.join("allowed_extensions");
     let mut allowed_extension_ids = Vec::new();
@@ -852,9 +849,8 @@ async fn handle_socket_inner(
                                     let ack_resp =
                                         serde_json::to_string(&serde_json::json!({ "ack": id }))
                                             .unwrap();
-                                    let _ = tx.send(axum::extract::ws::Message::Text(
-                                        ack_resp.into(),
-                                    ));
+                                    let _ =
+                                        tx.send(axum::extract::ws::Message::Text(ack_resp.into()));
                                 }
                             }
                         }
@@ -903,9 +899,8 @@ async fn handle_socket_inner(
                                     let ack_resp =
                                         serde_json::to_string(&serde_json::json!({ "ack": id }))
                                             .unwrap();
-                                    let _ = tx.send(axum::extract::ws::Message::Text(
-                                        ack_resp.into(),
-                                    ));
+                                    let _ =
+                                        tx.send(axum::extract::ws::Message::Text(ack_resp.into()));
                                 }
                             }
                         }
