@@ -63,6 +63,19 @@ pub fn validate_extension_origin(origin: &str, allowed_ids: &[String]) -> bool {
     true
 }
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let max_len = ab.len().max(bb.len());
+    let mut diff = ab.len() ^ bb.len();
+    for i in 0..max_len {
+        let x = ab.get(i).copied().unwrap_or(0);
+        let y = bb.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
 /// Authenticates request against daemon local token via Authorization header,
 /// X-Besynx-Token header, or ?token= query parameter.
 pub fn authenticate_request(
@@ -83,14 +96,14 @@ pub fn authenticate_request(
         } else {
             auth_val.trim()
         };
-        if token == expected_token {
+        if constant_time_eq(token, expected_token) {
             return true;
         }
     }
 
     // 2. X-Besynx-Token header
     if let Some(token_val) = headers.get("x-besynx-token").and_then(|h| h.to_str().ok()) {
-        if token_val.trim() == expected_token {
+        if constant_time_eq(token_val.trim(), expected_token) {
             return true;
         }
     }
@@ -100,7 +113,7 @@ pub fn authenticate_request(
         for param in query.split('&') {
             let mut parts = param.splitn(2, '=');
             if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-                if k == "token" && v == expected_token {
+                if k == "token" && constant_time_eq(v, expected_token) {
                     return true;
                 }
             }
@@ -175,7 +188,10 @@ async fn main() {
         }
         t
     };
-    tracing::info!("Extension Auth Token: {}", token);
+    tracing::info!(
+        "Extension auth token loaded from {}",
+        token_path.display()
+    );
 
     let allowed_extensions_path = config_dir.join("allowed_extensions");
     let mut allowed_extension_ids = Vec::new();
@@ -357,11 +373,12 @@ async fn pair_response(
         return Err(StatusCode::UNAUTHORIZED);
     }
 
-    // Validate challenge exists
+    // Validate challenge exists and has not expired (5 minutes)
     {
         let mut list = state.pending_challenges.lock().unwrap();
-        if list.remove(&req.challenge_hex).is_none() {
-            return Err(StatusCode::BAD_REQUEST);
+        match list.remove(&req.challenge_hex) {
+            Some(created_at) if created_at.elapsed().as_secs() < 300 => {}
+            _ => return Err(StatusCode::BAD_REQUEST),
         }
     }
 
@@ -462,7 +479,7 @@ struct TabsFilterQuery {
     q: Option<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Debug)]
 struct TabsResponseData {
     tabs: Vec<TabItem>,
 }
@@ -617,8 +634,15 @@ async fn register_tabs_handler(
 
 async fn get_tabs_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
     Query(filter): Query<TabsFilterQuery>,
 ) -> Result<axum::Json<TabsResponseData>, StatusCode> {
+    if !authenticate_request(&headers, &uri, &state.token) {
+        tracing::warn!("Unauthorized attempt to read tabs");
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
     let tabs = fetch_all_tabs(&state.db, filter.device_id.as_deref(), filter.q.as_deref())
         .await
         .map_err(|e| {
@@ -781,6 +805,7 @@ async fn handle_socket_inner(
                         }
                     }
                 } else if event == "cookie_changed" {
+                    let msg_id = raw.get("id").and_then(|v| v.as_str());
                     if let Ok(cookie_evt) = serde_json::from_value::<CookieEvent>(raw.clone()) {
                         let db_res = sqlx::query(
                             "INSERT OR REPLACE INTO cookies (domain, name, value, path, secure, http_only, expiration_date, same_site, device, timestamp)
@@ -801,6 +826,18 @@ async fn handle_socket_inner(
 
                         if let Err(e) = db_res {
                             tracing::error!("Failed to store cookie {}: {:?}", cookie_evt.name, e);
+                            if let Some(id) = msg_id {
+                                let nack_resp = serde_json::to_string(
+                                    &serde_json::json!({ "nack": id, "error": e.to_string() }),
+                                )
+                                .unwrap();
+                                let _ =
+                                    state.extension_txs.lock().unwrap().get(&conn_id).map(|tx| {
+                                        let _ = tx.send(axum::extract::ws::Message::Text(
+                                            nack_resp.into(),
+                                        ));
+                                    });
+                            }
                         } else {
                             let broadcast_msg =
                                 axum::extract::ws::Message::Text(text.to_string().into());
@@ -810,9 +847,20 @@ async fn handle_socket_inner(
                                     let _ = tx.send(broadcast_msg.clone());
                                 }
                             }
+                            if let Some(id) = msg_id {
+                                if let Some(tx) = txs.get(&conn_id) {
+                                    let ack_resp =
+                                        serde_json::to_string(&serde_json::json!({ "ack": id }))
+                                            .unwrap();
+                                    let _ = tx.send(axum::extract::ws::Message::Text(
+                                        ack_resp.into(),
+                                    ));
+                                }
+                            }
                         }
                     }
                 } else if event == "cookie_deleted" {
+                    let msg_id = raw.get("id").and_then(|v| v.as_str());
                     if let (Some(domain), Some(name), Some(path)) = (
                         raw.get("domain").and_then(|v| v.as_str()),
                         raw.get("name").and_then(|v| v.as_str()),
@@ -829,6 +877,18 @@ async fn handle_socket_inner(
 
                         if let Err(e) = db_res {
                             tracing::error!("Failed to delete cookie {}: {:?}", name, e);
+                            if let Some(id) = msg_id {
+                                let nack_resp = serde_json::to_string(
+                                    &serde_json::json!({ "nack": id, "error": e.to_string() }),
+                                )
+                                .unwrap();
+                                let _ =
+                                    state.extension_txs.lock().unwrap().get(&conn_id).map(|tx| {
+                                        let _ = tx.send(axum::extract::ws::Message::Text(
+                                            nack_resp.into(),
+                                        ));
+                                    });
+                            }
                         } else {
                             let broadcast_msg =
                                 axum::extract::ws::Message::Text(text.to_string().into());
@@ -836,6 +896,16 @@ async fn handle_socket_inner(
                             for (cid, tx) in txs.iter() {
                                 if cid != &conn_id {
                                     let _ = tx.send(broadcast_msg.clone());
+                                }
+                            }
+                            if let Some(id) = msg_id {
+                                if let Some(tx) = txs.get(&conn_id) {
+                                    let ack_resp =
+                                        serde_json::to_string(&serde_json::json!({ "ack": id }))
+                                            .unwrap();
+                                    let _ = tx.send(axum::extract::ws::Message::Text(
+                                        ack_resp.into(),
+                                    ));
                                 }
                             }
                         }
@@ -853,15 +923,35 @@ async fn handle_socket_inner(
                     if let Ok(tabs_input) =
                         serde_json::from_value::<Vec<TabInput>>(tabs_val.clone())
                     {
-                        let _ = store_tabs_snapshot(&state.db, &device_id, &tabs_input).await;
-                        let ack_resp = serde_json::to_string(&serde_json::json!({
-                            "ack": "tabs_snapshot",
-                            "count": tabs_input.len()
-                        }))
-                        .unwrap();
-                        let _ = state.extension_txs.lock().unwrap().get(&conn_id).map(|tx| {
-                            let _ = tx.send(axum::extract::ws::Message::Text(ack_resp.into()));
-                        });
+                        match store_tabs_snapshot(&state.db, &device_id, &tabs_input).await {
+                            Ok(()) => {
+                                let ack_resp = serde_json::to_string(&serde_json::json!({
+                                    "ack": "tabs_snapshot",
+                                    "count": tabs_input.len()
+                                }))
+                                .unwrap();
+                                let _ =
+                                    state.extension_txs.lock().unwrap().get(&conn_id).map(|tx| {
+                                        let _ = tx.send(axum::extract::ws::Message::Text(
+                                            ack_resp.into(),
+                                        ));
+                                    });
+                            }
+                            Err(e) => {
+                                tracing::error!("Failed to store tabs snapshot: {:?}", e);
+                                let nack_resp = serde_json::to_string(&serde_json::json!({
+                                    "nack": "tabs_snapshot",
+                                    "error": e.to_string()
+                                }))
+                                .unwrap();
+                                let _ =
+                                    state.extension_txs.lock().unwrap().get(&conn_id).map(|tx| {
+                                        let _ = tx.send(axum::extract::ws::Message::Text(
+                                            nack_resp.into(),
+                                        ));
+                                    });
+                            }
+                        }
                     }
                 } else if event == "get_tabs" {
                     if let Ok(tabs) = fetch_all_tabs(&state.db, None, None).await {
@@ -1276,9 +1366,28 @@ mod tests {
                 .await;
         assert!(res.is_ok());
 
-        // 3. Query tabs -> 200 with registered tab
+        // 3. Unauthorized query tabs -> 401
+        let no_headers = HeaderMap::new();
+        let query_uri: axum::http::Uri = "/v1/tabs".parse().unwrap();
+        let unauth_query = get_tabs_handler(
+            State(state.clone()),
+            no_headers,
+            query_uri.clone(),
+            Query(TabsFilterQuery {
+                device_id: None,
+                q: None,
+            }),
+        )
+        .await;
+        assert_eq!(unauth_query.unwrap_err(), StatusCode::UNAUTHORIZED);
+
+        // 4. Authorized query tabs -> 200 with registered tab
+        let mut query_headers = HeaderMap::new();
+        query_headers.insert("x-besynx-token", "tabs-secret-token".parse().unwrap());
         let query_res = get_tabs_handler(
             State(state.clone()),
+            query_headers,
+            query_uri,
             Query(TabsFilterQuery {
                 device_id: None,
                 q: None,

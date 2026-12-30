@@ -43,23 +43,39 @@ async function fetchStats() {
 
     // Update devices list
     if (stats.devices && stats.devices.length > 0) {
-      devicesContainerEl.innerHTML = stats.devices
-        .map(dev => {
-          const seenDate = new Date(dev.last_seen);
-          const seenStr = seenDate.toLocaleTimeString();
-          return `
-            <div class="device-item">
-              <div class="device-meta">
-                <span class="device-name">${dev.name}</span>
-                <span class="device-id">${dev.id.substring(0, 12)}...</span>
-              </div>
-              <span class="device-seen">Seen: ${seenStr}</span>
-            </div>
-          `;
-        })
-        .join("");
+      const items = stats.devices.map(dev => {
+        const seenDate = new Date(dev.last_seen);
+        const seenStr = seenDate.toLocaleTimeString();
+
+        const item = document.createElement("div");
+        item.className = "device-item";
+
+        const meta = document.createElement("div");
+        meta.className = "device-meta";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "device-name";
+        nameEl.textContent = String(dev.name ?? "");
+
+        const idEl = document.createElement("span");
+        idEl.className = "device-id";
+        idEl.textContent = `${String(dev.id ?? "").substring(0, 12)}...`;
+
+        meta.append(nameEl, idEl);
+
+        const seenEl = document.createElement("span");
+        seenEl.className = "device-seen";
+        seenEl.textContent = `Seen: ${seenStr}`;
+
+        item.append(meta, seenEl);
+        return item;
+      });
+      devicesContainerEl.replaceChildren(...items);
     } else {
-      devicesContainerEl.innerHTML = `<p class="empty-msg">No devices connected.</p>`;
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "empty-msg";
+      emptyEl.textContent = "No devices connected.";
+      devicesContainerEl.replaceChildren(emptyEl);
     }
   } catch (err) {
     console.error("Failed to fetch stats", err);

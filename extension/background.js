@@ -161,6 +161,8 @@ function connect() {
         const msg = JSON.parse(event.data);
         if (msg.ack) {
           await dequeueItem(msg.ack);
+        } else if (msg.nack) {
+          pendingAcks.delete(msg.nack);
         } else if (msg.event === "cookie_changed") {
           const normalizedDomain = msg.domain.startsWith(".") ? msg.domain.slice(1) : msg.domain;
           const writeKey = `${normalizedDomain}|${msg.name}|${msg.value}|${msg.path}`;
@@ -351,6 +353,19 @@ if (chrome.tabs) {
   chrome.tabs.onUpdated.addListener(triggerTabSync);
   chrome.tabs.onRemoved.addListener(triggerTabSync);
   chrome.tabs.onActivated.addListener(triggerTabSync);
+}
+
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes.token && changes.token.newValue !== changes.token.oldValue) {
+      reconnectDelay = 1000;
+      if (socket) {
+        socket.close();
+      } else if (changes.token.newValue) {
+        connect();
+      }
+    }
+  });
 }
 
 // Initial connection attempt
